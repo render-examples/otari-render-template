@@ -1,383 +1,189 @@
+<div align="center">
+
 # Otari on Render
 
-> Self-hosted OpenAI-compatible LLM gateway: one endpoint for 40+ providers, with virtual keys, budgets, and usage tracking on managed Postgres.
+Deploy **Otari**, Mozilla AI's OpenAI-compatible LLM gateway, on Render with the official `mzdotai/otari` image and managed Postgres for keys, budgets, and usage.
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy-template/api/github/start?template_repo=otari-render-template)
+<p>
+  <a href="https://render.com/deploy-template/api/github/start?template_repo=otari-render-template">
+    <img src="https://render.com/images/deploy-to-render-button.svg" alt="Deploy to Render" />
+  </a>
+</p>
 
-**Template repository:** [render-examples/otari-render-template](https://github.com/render-examples/otari-render-template)
+<p>
+  <a href="https://render.com">
+    <img src="https://img.shields.io/badge/Render-Web%20%2B%20Postgres-46e3b7?logo=render&logoColor=white" alt="Render" />
+  </a>
+  <a href="https://github.com/mozilla-ai/otari">
+    <img src="https://img.shields.io/badge/Upstream-Otari-111111?logo=github&logoColor=white" alt="Otari" />
+  </a>
+  <a href="https://hub.docker.com/r/mzdotai/otari">
+    <img src="https://img.shields.io/badge/Image-mzdotai%2Fotari-2496ED?logo=docker&logoColor=white" alt="Docker image" />
+  </a>
+  <a href="https://mozilla-ai.github.io/otari/">
+    <img src="https://img.shields.io/badge/Docs-mozilla--ai-0ea5e9" alt="Docs" />
+  </a>
+</p>
 
-Deploy [Otari](https://github.com/mozilla-ai/otari) (Mozilla AI) on Render without building the Python source tree. This template pulls the official `mzdotai/otari` image, wires Render Postgres for durable keys and usage, auto-generates a master key, and bootstraps a first-use API key on startup. Bring at least one provider key and point any OpenAI client at your `*.onrender.com` URL.
+</div>
 
-![Otari gateway on Render](./assets/hero.png)
+![Otari](./assets/hero.png)
 
----
+## What This Template Shows
 
-## Table of contents
+This repo packages Mozilla AI's official Otari image as a one-click Render Blueprint. No Python/uv monorepo build on Render.
 
-- [Why deploy Otari on Render](#why-deploy-otari-on-render)
-- [Use cases](#use-cases)
-- [What gets deployed](#what-gets-deployed)
-- [Quickstart](#quickstart)
-- [Configuration](#configuration)
-- [Cost breakdown](#cost-breakdown)
-- [Customization](#customization)
-- [Operations](#operations)
-- [Upgrading](#upgrading)
-- [Troubleshooting](#troubleshooting)
-- [FAQ](#faq)
-- [Security](#security)
-- [Caveats and limitations](#caveats-and-limitations)
-- [Credits and license](#credits-and-license)
+| Piece | Role |
+| --- | --- |
+| **[Otari](https://github.com/mozilla-ai/otari)** | OpenAI-compatible gateway: 40+ providers, virtual keys, budgets, usage |
+| **[mzdotai/otari](https://hub.docker.com/r/mzdotai/otari)** | Official gateway image |
+| **[Render Web Service](https://render.com/docs/web-services)** | Runs the image (`runtime: image`) |
+| **[Render Postgres](https://render.com/docs/postgresql)** | Durable keys, budgets, usage, pricing rows |
 
----
+Bring at least one provider key. Point any OpenAI client at your `*.onrender.com` URL.
 
-## Why deploy Otari on Render
-
-- **Managed Postgres wired automatically** — `OTARI_DATABASE_URL` comes from `fromDatabase`; keys, budgets, and usage survive restarts without manual connection strings.
-- **Official image, no monorepo build** — Render pulls `mzdotai/otari:0.2.0` instead of compiling the uv/Python tree on every deploy.
-- **Env-only PaaS config** — Otari documents `OTARI_*` scalars and `OTARI_CONFIG_YAML` for platforms where mounting `config.yml` is awkward; this Blueprint uses that path.
-- **Private DB network** — Postgres has an empty `ipAllowList`, so only services in your Render workspace reach it over the private network.
-- **Ready on first boot** — `auto_migrate` and `bootstrap_api_key` create the schema and mint a first-use `gw-…` key with no extra steps. `OTARI_REQUIRE_PRICING=false` keeps an env-only deploy usable before you configure pricing.
-
-## Use cases
-
-What you can build or run with this template:
-
-- **Team LLM proxy** — one OpenAI-compatible base URL for apps and SDKs, with virtual keys you can revoke per app or teammate.
-- **Budget enforcement before spend** — per-user and per-key budgets checked before the provider call, not reconciled after the invoice.
-- **Usage and cost visibility** — query `/v1/usage` across models and apps from a single gateway.
-- **Multi-provider routing** — route `openai:…`, `anthropic:…`, `mistral:…`, `gemini:…` (and more via [any-llm](https://github.com/mozilla-ai/any-llm)) without changing client code beyond the model string.
-- **Hybrid with otari.ai** — set `OTARI_AI_TOKEN` later if you want the hosted platform to own routing and auth while this instance stays the edge proxy.
-
-## What gets deployed
+## Architecture
 
 ```mermaid
 flowchart LR
-  clients["Apps / OpenAI SDKs"] --> otari["otari (web)"]
-  otari --> db[("otari-db Postgres")]
-  otari --> providers["OpenAI / Anthropic / …"]
+  clients["Apps / OpenAI SDKs"] --> otari["otari<br/>mzdotai/otari"]
+  otari --> db[("otari-db<br/>Postgres")]
+  otari -.->|"provider keys"| providers["OpenAI / Anthropic / …"]
 ```
 
-| Resource | Type | Plan | Purpose |
-|----------|------|------|---------|
-| `otari` | Web service (`runtime: image`) | Starter | Official Otari gateway image; public HTTPS |
-| `otari-db` | Render Postgres | Basic-256mb | Keys, users, budgets, usage, pricing rows |
+### How It Works
 
-Region: **oregon** (override `region` on both resources in [`render.yaml`](./render.yaml) if you want another).
+1. Click **Deploy to Render**. Render forks this template into your GitHub account and applies [`render.yaml`](./render.yaml).
+2. On Apply, enter at least one provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, or `GEMINI_API_KEY`). Leave unused keys blank.
+3. Render pulls `mzdotai/otari:0.2.0`, starts on port `8000`, and wires `OTARI_DATABASE_URL` from Postgres.
+4. On first boot, `auto_migrate` + `bootstrap_api_key` create the schema and print a one-time `gw-…` API key in the logs.
+5. Call `/v1/chat/completions` (or other OpenAI-compatible routes) with that key.
 
-This Blueprint does **not** deploy optional tool backends (code-exec sandbox, web search, guardrails). Add those later as separate Render private services if you need them; see [Customization](#add-optional-tool-backends).
+| Resource | Type | Plan | Notes |
+| --- | --- | --- | --- |
+| `otari` | Web (`runtime: image`) | **starter** | Health check `/health`; pinned `0.2.0` |
+| `otari-db` | Postgres 16 | **basic-256mb** | Private (`ipAllowList: []`) |
 
-## Quickstart
+Default region: **oregon**. Keep both resources in the same region. Previews are off. This Blueprint does not include optional tool backends (code-exec, web search, guardrails).
 
-1. Click **[Deploy to Render](https://render.com/deploy-template/api/github/start?template_repo=otari-render-template)** and fork the template into your GitHub account.
-2. On Apply, set **at least one** provider key. The form prompts for `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, and `GEMINI_API_KEY`; fill whichever you use and leave the rest blank.
-3. Confirm `otari` (Starter) and `otari-db` (Basic-256mb). Leave generated `OTARI_MASTER_KEY` alone.
-4. Wait until both resources are **Live** (~3–6 minutes: image pull + first migrate).
-5. Open the `otari` service **Logs**, copy the bootstrap `gw-…` API key printed once on first startup, then open the `*.onrender.com` URL and hit health:
+## Quick Start
+
+### Prerequisites
+
+- A [Render account](https://dashboard.render.com/register?utm_source=github&utm_medium=referral&utm_campaign=ojus_demos&utm_content=readme_link)
+- At least one LLM provider API key
+
+### Deploy
+
+1. Click **Deploy to Render** above and fork into your GitHub account.
+2. On Apply, set at least one provider key. Confirm `otari` (Starter) and `otari-db` (Basic-256mb).
+3. Wait until both are **Live** (~3–6 minutes; first image pull can take longer).
+4. Open the `otari` service **Logs**, copy the bootstrap `gw-…` key printed once on first startup.
+5. Hit health, then call the gateway with your OpenAI client pointed at the service URL.
+
+Health check:
 
 ```bash
-export OTARI_URL=https://<your-otari-service>.onrender.com
-
-curl "$OTARI_URL/health"
-# {"status":"healthy",…}
+curl -sS https://<your-otari-service>.onrender.com/health
 ```
 
-Make a metered chat request (use the provider that matches the key you set):
+Smoke chat (replace URL, key, and model):
 
 ```bash
-curl "$OTARI_URL/v1/chat/completions" \
-  -H "Authorization: Bearer gw-..." \
+curl -sS https://<your-otari-service>.onrender.com/v1/chat/completions \
+  -H "Authorization: Bearer gw-…" \
   -H "Content-Type: application/json" \
-  -d '{
-    "model": "openai:gpt-4o-mini",
-    "messages": [{"role": "user", "content": "Say hello in one short sentence."}]
-  }'
+  -d '{"model":"openai:gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}'
 ```
 
-OpenAI SDK (use your Render URL, not the homepage sample):
+## Features
 
-```python
-import os
-from openai import OpenAI
-
-client = OpenAI(
-    api_key=os.environ["OTARI_API_KEY"],  # bootstrap gw-… from Logs
-    base_url="https://<your-otari-service>.onrender.com/v1",
-)
-
-print(client.chat.completions.create(
-    model="openai:gpt-4o-mini",
-    messages=[{"role": "user", "content": "Hello from Otari on Render"}],
-).choices[0].message.content)
-```
-
-The gateway root page (`/`) may show a sample `base_url` that is not your public Render URL. Always use `https://<your-service>.onrender.com/v1` in clients.
-
-Interactive docs: `$OTARI_URL/docs` (enabled by default in the image).
-
-### Three keys (do not mix them up)
-
-| Key | Env / source | Used for |
-|-----|--------------|----------|
-| Provider key | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `MISTRAL_API_KEY` / `GEMINI_API_KEY` | Real upstream credential; stays inside Otari |
-| Master key | `OTARI_MASTER_KEY` (auto-generated) | Management: `/v1/keys`, `/v1/users`, `/v1/budgets`, … |
-| API / virtual key | `gw-…` from logs or `POST /v1/keys` | What clients send as `Authorization: Bearer` |
-
-Mint a named key with the master key:
-
-```bash
-curl -X POST "$OTARI_URL/v1/keys" \
-  -H "Authorization: Bearer $OTARI_MASTER_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"key_name": "render-app"}'
-```
-
-The full `gw-…` value is shown only once.
+| Feature | Description |
+| --- | --- |
+| **Official image** | Uses maintained `mzdotai/otari` tags; no source build |
+| **Managed Postgres** | `OTARI_DATABASE_URL` wired via `fromDatabase` |
+| **One-click Blueprint** | Web + Postgres via `projects` / `environments` |
+| **Bootstrap API key** | First-boot `gw-…` key in logs (`OTARI_BOOTSTRAP_API_KEY`) |
+| **Auto migrate** | Schema ready on startup (`OTARI_AUTO_MIGRATE`) |
+| **Pinned by default** | Image set to `0.2.0`; bump deliberately |
 
 ## Configuration
 
-### Required secrets
+| Variable | Source | Description |
+| --- | --- | --- |
+| `PORT` / `OTARI_PORT` | Wired | `8000` (Otari listen port; both set for Render's scanner) |
+| `OTARI_HOST` | Wired | `0.0.0.0` |
+| `OTARI_DATABASE_URL` | Wired | From `otari-db` connection string |
+| `OTARI_MASTER_KEY` | Auto-generated | Management / admin secret |
+| `OTARI_REQUIRE_PRICING` | Wired | `false` for env-only deploys without a pricing table |
+| `OTARI_AUTO_MIGRATE` | Wired | `true` |
+| `OTARI_BOOTSTRAP_API_KEY` | Wired | `true` (prints first-use `gw-…` key once) |
+| `OPENAI_API_KEY` | Optional (`sync: false`) | OpenAI provider |
+| `ANTHROPIC_API_KEY` | Optional (`sync: false`) | Anthropic provider |
+| `MISTRAL_API_KEY` | Optional (`sync: false`) | Mistral provider |
+| `GEMINI_API_KEY` | Optional (`sync: false`) | Gemini provider |
 
-You set these in the Render dashboard during the Apply step. The gateway process can start without a provider key, but chat completions fail until one is present.
+See [`.env.example`](./.env.example) and upstream [configuration docs](https://mozilla-ai.github.io/otari/configuration/).
 
-| Env var | What it's for | How to get it |
-|---------|---------------|---------------|
-| `OPENAI_API_KEY` | OpenAI credential (prompted at Apply; leave blank if unused) | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
-| `ANTHROPIC_API_KEY` | Anthropic credential (prompted at Apply; leave blank if unused) | [console.anthropic.com](https://console.anthropic.com/) |
-| `MISTRAL_API_KEY` | Mistral credential (prompted at Apply; leave blank if unused) | [console.mistral.ai](https://console.mistral.ai/) |
-| `GEMINI_API_KEY` | Google Gemini credential (prompted at Apply; leave blank if unused) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
-
-**At least one** of these four must be set for the gateway to serve traffic. Fill whichever providers you use on Apply and leave the rest blank. Other any-llm providers can still be added later on the `otari` service → **Environment**. Full provider list: [docs/models.md](./docs/models.md).
-
-The underlying [any-llm](https://github.com/mozilla-ai/any-llm) SDK reads each provider's native env var directly.
-
-### Auto-generated secrets
-
-Render generates these on first deploy and stores them as service env vars. **Do not rotate `OTARI_MASTER_KEY` casually** — rotating invalidates management access until you update every operator script that stored the old value. It does not revoke existing `gw-…` API keys in the database.
-
-| Env var | Purpose |
-|---------|---------|
-| `OTARI_MASTER_KEY` | Protects management endpoints (`/v1/keys`, `/v1/users`, `/v1/budgets`, `/v1/pricing`, …) |
-
-### Wired automatically from other resources
-
-The Blueprint wires these via `fromDatabase` / `fromService` references. You never type them.
-
-| Env var | Source |
-|---------|--------|
-| `OTARI_DATABASE_URL` | `otari-db` → `connectionString` (Render internal Postgres URL) |
-
-Otari normalizes `postgresql://` to its async driver automatically, so the Render connection string works without edits.
-
-### Optional tweaks
-
-Common things people change after deploying. All of these are env vars you can add or override in the dashboard or in `render.yaml`.
-
-| Env var | Default | What it does |
-|---------|---------|--------------|
-| `OTARI_REQUIRE_PRICING` | `false` | Image default is `true` (reject unpriced models). Set `false` so an env-only deploy works before you configure pricing. |
-| `OTARI_AUTO_MIGRATE` | `true` | Run Alembic migrations on startup |
-| `OTARI_BOOTSTRAP_API_KEY` | `true` | Mint a first-use `gw-…` key when the DB has none |
-| `OTARI_DEFAULT_PRICING` | unset (`false`) | Fall back to bundled genai-prices community rates |
-| `OTARI_RATE_LIMIT_RPM` | unset | Per-user requests per minute |
-| `OTARI_ENABLE_METRICS` | unset (`false`) | Prometheus `/metrics` |
-| `OTARI_CONFIG_YAML` | unset | Full YAML config (providers, pricing, CORS, …) as a multiline env value |
-| `OTARI_CONFIG_B64` | unset | Same YAML, base64-encoded (safer in some UIs) |
-| `OTARI_AI_TOKEN` | unset | Enables **hybrid** mode with [otari.ai](https://otari.ai) |
-| `PORT` / `OTARI_PORT` | `8000` | Must stay aligned; Otari does not read Render's `PORT` alone |
-
-To serve priced models with fail-closed billing, set `OTARI_REQUIRE_PRICING=true` and supply `pricing` (or `default_pricing: true`) through `OTARI_CONFIG_YAML` / `OTARI_CONFIG_B64`. See [Full config via environment](./docs/configuration.md#full-config-via-environment).
-
-Full upstream config reference: [Configuration](./docs/configuration.md).
-
-## Cost breakdown
-
-| Resource | Plan | Monthly cost |
-|----------|------|--------------|
-| `otari` | Starter (512 MB / 0.5 CPU) | $7 |
-| `otari-db` | Basic-256mb | $6 |
-| **Total** | | **~$13** |
-
-Render's full pricing: [render.com/pricing](https://render.com/pricing). Provider LLM usage is billed by OpenAI/Anthropic/etc., not by Render.
-
-**Cheaper:** Free web + Free Postgres exist, but Free web sleeps after inactivity and Free Postgres expires after 30 days. Not recommended for a gateway other services depend on.
-
-**Scale up:** Move `otari` to **Standard** ($25) if you see OOM or slow concurrent streams; bump Postgres to **Basic-1gb** ($19) when connection or storage pressure shows up in metrics.
-
-## Customization
-
-### Pin the upstream version
-
-This template defaults to `docker.io/mzdotai/otari:0.2.0` (matches upstream release [v0.2.0](https://github.com/mozilla-ai/otari/releases/tag/v0.2.0)). Tags: [mzdotai/otari](https://hub.docker.com/r/mzdotai/otari/tags).
+### Pin or float the image
 
 ```yaml
-# render.yaml — under services → otari → image
+# render.yaml
 image:
-  url: docker.io/mzdotai/otari:0.2.0   # or 0.2.1, or @sha256:…
+  url: docker.io/mzdotai/otari:0.2.0
+  # floating:
+  # url: docker.io/mzdotai/otari:latest
 ```
 
-After editing, push and **Manual Deploy** (image-backed services do not auto-redeploy when a remote tag moves). Avoid floating `latest` in production.
+`autoDeployTrigger: off` so tag edits do not redeploy until you choose **Manual Deploy**.
 
-### Add a custom domain
+## Cost
 
-In the Render dashboard, open the `otari` service → **Settings** → **Custom Domains** → **Add**. Render issues TLS automatically. See [Custom domains](https://render.com/docs/custom-domains) for DNS setup.
+| Resource | Approx. monthly |
+| --- | ---: |
+| Web service (Starter) | ~$7 |
+| Postgres (`basic-256mb`) | ~$6 |
+| **Total** | **~$13** |
 
-### Add pricing (fail-closed billing)
-
-When you are ready to reject unpriced models:
-
-1. Set `OTARI_REQUIRE_PRICING=true` (or remove the override so the image default applies).
-2. Supply pricing via `OTARI_CONFIG_YAML`, for example:
-
-```yaml
-# value of OTARI_CONFIG_YAML
-default_pricing: true
-# or explicit:
-# pricing:
-#   openai:gpt-4o-mini:
-#     input_price_per_million: 0.15
-#     output_price_per_million: 0.60
-```
-
-Or use `POST /v1/pricing` with the master key. Database pricing wins over config.
-
-### Connect hybrid mode (otari.ai)
-
-1. In otari.ai: **Organisation → Gateways** → create a gateway → **Create token** (`gw_…` / platform token).
-2. Set `OTARI_AI_TOKEN` on the `otari` service.
-3. Redeploy. Provider env vars on this service are unused in hybrid mode; clients authenticate with otari.ai user tokens.
-
-Details: [Modes](./docs/modes.md), [Deployment](./docs/deployment.md).
-
-### Add optional tool backends
-
-Otari can call optional backends for code execution, web search, and guardrails via `OTARI_SANDBOX_URL`, `OTARI_WEB_SEARCH_URL`, and `OTARI_GUARDRAILS_URL`. This Blueprint intentionally omits those sidecars so the one-click path stays two resources. To add them, deploy the published images as Render private services and point the env vars at private DNS hostnames. Image and config details: upstream [mozilla-ai/otari](https://github.com/mozilla-ai/otari) and this repo's [docker-compose.yml](./docker-compose.yml).
-
-## Operations
-
-### Backups
-
-Render Postgres on paid plans includes logical backups and point-in-time recovery options depending on plan. Use the dashboard **Backups** tab on `otari-db`. Export usage/key data via Otari's management APIs if you need an application-level dump.
-
-### Monitoring
-
-- Health: `GET /health` (liveness) and `GET /health/readiness` (readiness).
-- Optional Prometheus: set `OTARI_ENABLE_METRICS=true`, then scrape `/metrics`.
-- Render metrics: dashboard → `otari` → **Metrics** (CPU, memory, HTTP).
-
-### Scaling
-
-The gateway is largely stateless; state lives in Postgres. You can raise instance count on `otari` without a disk. Keep DB pool settings in mind if you scale out. Do not attach a disk unless you enable the files backend on a persistent mount.
-
-### Logs
-
-In the Render dashboard, open the `otari` service → **Logs**. CLI: `render logs --resources <service-id> --tail`. The bootstrap `gw-…` key appears only on the first empty-DB startup: save it immediately.
-
-## Upgrading
-
-### Pick up upstream releases
-
-1. Check [mozilla-ai/otari releases](https://github.com/mozilla-ai/otari/releases) and [CHANGELOG](./CHANGELOG.md).
-2. Confirm the matching tag exists on [Docker Hub](https://hub.docker.com/r/mzdotai/otari/tags).
-3. Bump `image.url` in `render.yaml`, push, Manual Deploy.
-4. With `OTARI_AUTO_MIGRATE=true`, Alembic runs on startup. For cautious upgrades, take a Postgres backup first.
-
-Image-backed services **do not** redeploy when you push a new digest to the same tag on Docker Hub. Change the tag or trigger a deploy hook / Manual Deploy.
-
-### Breaking-change migrations
-
-Watch the upstream [changelog](./CHANGELOG.md) before upgrading across major versions. Notable migrations to date:
-
-- **v0.2.0** — current pin for this Blueprint; confirm release notes before moving to a later tag.
-- **`require_pricing` default `true`** — env-only deploys need `OTARI_REQUIRE_PRICING=false` or explicit pricing (this Blueprint sets `false`).
+Provider tokens are billed by your LLM vendors. Starter is usually enough for light gateway traffic; raise the web plan if you see OOM or sustained CPU pressure.
 
 ## Troubleshooting
 
-### Deploy fails during image pull
+| Problem | Solution |
+| --- | --- |
+| Health check fails / no open ports | Confirm `PORT` and `OTARI_PORT` are both `8000`. Check logs for migrate errors. |
+| No bootstrap `gw-…` key | Look at **first** deploy logs only; key is printed once. Or create a key via management APIs with `OTARI_MASTER_KEY`. |
+| Provider errors / empty model | Set at least one provider key in Dashboard → Environment. |
+| Pricing / require_pricing failures | Blueprint sets `OTARI_REQUIRE_PRICING=false`. Add pricing via API or `OTARI_CONFIG_YAML` when ready. |
+| Image pull failures | Confirm `mzdotai/otari:0.2.0` on [Docker Hub](https://hub.docker.com/r/mzdotai/otari/tags). Retry deploy. |
 
-Confirm `docker.io/mzdotai/otari:0.2.0` still exists on Docker Hub and that Render can reach Docker Hub from your region. If you changed the tag to a private or mistyped reference, fix `image.url` and redeploy. Public images need no `registryCredential`.
+## Project Structure
 
-### Service starts but health check fails
+```
+render.yaml       Render Blueprint (image + Postgres)
+README.md         This file
+LICENSE           MIT (template wrapper)
+.env.example      Optional local / env notes
+assets/           Hero / logo
+```
 
-Otari listens on **`OTARI_PORT` (8000 by default)**, not on Render's injected `PORT` alone. This Blueprint sets `PORT=8000` and `OTARI_PORT=8000` together. If you override one without the other, Render's health check against `/health` will fail with "No open ports detected" or repeated 502s. Check logs for bind address and migration errors.
+## Learn More
 
-### Client `base_url` does not match the service URL
+**Render:**
+- [Web Services](https://render.com/docs/web-services)
+- [Deploy an image](https://render.com/docs/docker#deploy-an-image)
+- [PostgreSQL](https://render.com/docs/postgresql)
+- [Blueprints](https://render.com/docs/infrastructure-as-code)
+- [Deploy to Render button](https://render.com/docs/deploy-to-render-button)
 
-Use `https://<your-service>.onrender.com/v1` in SDKs and curl (see Quickstart). Ignore any sample `base_url` on the gateway root page that does not match your Render hostname.
+**Otari:**
+- [Upstream repo](https://github.com/mozilla-ai/otari)
+- [Documentation](https://mozilla-ai.github.io/otari/)
+- [Docker Hub](https://hub.docker.com/r/mzdotai/otari)
+- [Configuration](https://mozilla-ai.github.io/otari/configuration/)
 
-### `No API keys found` / missing bootstrap key
+## License
 
-With `OTARI_BOOTSTRAP_API_KEY=true` and an empty keys table, Otari prints a `gw-…` key once. If you missed it, use `OTARI_MASTER_KEY` to `POST /v1/keys`. If the DB already had keys from a previous deploy, bootstrap will not print again.
+[MIT](LICENSE) for this template wrapper.
 
-### Chat returns 402 / pricing errors
-
-Image default is fail-closed pricing. This Blueprint sets `OTARI_REQUIRE_PRICING=false`. If you flipped it to `true` without configuring pricing, either add pricing (`OTARI_CONFIG_YAML` / `/v1/pricing`) or set `OTARI_REQUIRE_PRICING=false` again. Optionally enable `OTARI_DEFAULT_PRICING=true` for community rates.
-
-### Provider auth errors (401/403 from upstream)
-
-The model string must match a provider whose env key is set (`openai:…` needs `OPENAI_API_KEY`, etc.). Check the `otari` Environment tab and the request `model` field.
-
-### Anything else
-
-- Service-level logs: dashboard → **Logs** (or `render logs --resources <id> --tail`)
-- Deploy-level logs: dashboard → **Events** → click the failed deploy
-- Open an issue in [this template repo](https://github.com/render-examples/otari-render-template/issues) for packaging bugs
-- Open an issue [upstream](https://github.com/mozilla-ai/otari/issues) for application bugs
-
-## FAQ
-
-### Do I need an otari.ai account?
-
-No. Standalone mode (this Blueprint's default) only needs a provider key and the generated master key. Hybrid mode is optional via `OTARI_AI_TOKEN`.
-
-### Do I need to fork the template manually?
-
-No. The Deploy button creates a GitHub repo in your account from this template, then runs the Blueprint inside that copy.
-
-### Where is the UI?
-
-Otari is an API gateway. Use `/docs` (Swagger), the Postman collection in `docs/public/`, or any OpenAI-compatible client. There is no separate admin SPA in this image.
-
-### Can I use Anthropic / Mistral / Gemini instead of OpenAI?
-
-Yes. Add the matching env var on the service and call models like `anthropic:claude-sonnet-4-6`. You can set multiple provider keys at once.
-
-### Does this include code execution, web search, or guardrails?
-
-Not in the default Blueprint. See [Add optional tool backends](#add-optional-tool-backends) to add them as private services.
-
-### Can I run this on Render's free plan?
-
-Technically you can change plans in the dashboard, but Free web sleeps after ~15 minutes of idle traffic and Free Postgres expires after 30 days. A shared LLM gateway usually wants always-on Starter + paid Postgres.
-
-### Does this template use a persistent disk?
-
-No. State lives in managed Postgres. File uploads on the default ephemeral path do not survive deploys unless you add a disk and reconfigure the files backend.
-
-### Will my provider keys leave my Render account?
-
-In standalone mode, provider keys stay in your Otari service env and are used only for upstream calls. Usage rows live in your Render Postgres. Hybrid mode sends routing/auth/usage to otari.ai per upstream docs.
-
-## Security
-
-- **Encryption at rest:** Render encrypts managed Postgres at rest; application-level field encryption is not added by this Blueprint.
-- **Encryption in transit:** TLS to the `*.onrender.com` hostname and to managed Postgres over the private network.
-- **Network exposure:** `otari` is public HTTPS. `otari-db` has `ipAllowList: []` (private only).
-- **Secret rotation:** Rotate provider keys in the dashboard and redeploy/restart. Rotating `OTARI_MASTER_KEY` requires updating operator tooling; revoke `gw-…` keys via the management API when a client is compromised.
-- **Reporting vulnerabilities:** template packaging → [this repo](https://github.com/render-examples/otari-render-template/issues); application issues → [upstream SECURITY.md](./SECURITY.md).
-
-## Caveats and limitations
-
-- **Image pin, not `latest`** — you must bump `image.url` (or Manual Deploy) to pick up upstream releases.
-- **No optional tool sidecars** — sandbox, web search, and guardrails are out of scope for the two-resource Blueprint.
-- **`OTARI_REQUIRE_PRICING=false`** — convenient for first run; turn pricing on before you rely on budget enforcement for unlisted models.
-- **Port coupling** — keep `PORT` and `OTARI_PORT` both at `8000` unless you change both and understand Render's port detection.
-- **Ephemeral filesystem** — file uploads on the default path do not survive deploys unless you add a disk and reconfigure the files backend.
-- **Starter memory** — adequate for the slim Python gateway; heavy concurrency or large uploads may need Standard.
-## Credits and license
-
-- **Upstream:** [mozilla-ai/otari](https://github.com/mozilla-ai/otari) — Apache-2.0 (see [LICENSE](./LICENSE))
-- **Image:** [mzdotai/otari](https://hub.docker.com/r/mzdotai/otari) on Docker Hub
-- **Render template:** [render-examples/otari-render-template](https://github.com/render-examples/otari-render-template)
-
-If this template helped you, give the upstream repo a star.
+Upstream [Otari](https://github.com/mozilla-ai/otari) is Apache-2.0. Star that repo if this helped.

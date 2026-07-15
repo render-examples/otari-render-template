@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://render.com/schema/render.yaml.json
 #
-# Otari on Render — one-click gallery template
+# Otari on Render: one-click gallery template
 # Repo: https://github.com/render-examples/otari-render-template
 # Upstream: https://github.com/mozilla-ai/otari
 # Image: https://hub.docker.com/r/mzdotai/otari
@@ -24,6 +24,7 @@ projects:
             image:
               url: docker.io/mzdotai/otari:0.2.0
             healthCheckPath: /health
+            autoDeployTrigger: off
             envVars:
               # Otari binds OTARI_PORT (default 8000), not Render's PORT.
               # Pin both so Render's port scanner and the process agree.
